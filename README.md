@@ -76,8 +76,10 @@ measure it:
 |---|---|---|
 | TypeScript / JavaScript | cccc | jscpd |
 | Rust, Go, PHP | cccc | jscpd |
+| **C (.c/.h)** | cccc | jscpd |
+| **C++ (.cpp/.cc/.hpp)** | cccc C front-end, kept only when it parses cleanly | jscpd |
 | **C#, VB.NET** | qlx-metrics (Roslyn, own engine) | jscpd |
-| Java, C/C++, Swift, Kotlin, Python, Ruby (+ many) | ❌ (lizard not wired) | jscpd |
+| Java, Swift, Kotlin, Python, Ruby (+ many) | ❌ (lizard not wired) | jscpd |
 
 ## Engine semantics and validation
 

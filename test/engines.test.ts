@@ -21,6 +21,32 @@ test("cccc measures cyclomatic and cognitive on fixtures", () => {
   expect(fn.cyclomatic).toBe(5);
 });
 
+test("c files are measured; heavy c++ degrades to uncovered", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qlx-cpp-"));
+  try {
+    writeFileSync(
+      join(dir, "m.c"),
+      "int f(int x) { if (x > 0) { if (x > 9) { return 2; } } return 1; }"
+    );
+    // templates/classes do not parse as C: must be dropped, never mis-scored
+    writeFileSync(
+      join(dir, "w.cpp"),
+      "template <typename T> class W { public: int get() const { return v; } int v = 0; };"
+    );
+    const proc = Bun.spawnSync(
+      ["bun", "run", "src/index.ts", dir, "--json"],
+      { cwd: import.meta.dir + "/.." }
+    );
+    expect(proc.exitCode).toBe(0);
+    const out = JSON.parse(proc.stdout.toString());
+    expect(out.coverage.coveredFiles).toBe(1);
+    expect(out.coverage.uncoveredFiles[0]).toContain("w.cpp");
+    expect(out.files.find((x: { path: string }) => x.path.includes("m.c"))!.functions).toBe(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("cccc covers the core languages", () => {
   for (const ext of [".ts", ".js", ".rs", ".go", ".php"]) {
     expect(CCCC_EXTENSIONS.has(ext)).toBe(true);
