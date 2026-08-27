@@ -15,9 +15,9 @@
  *   - duplication:            jscpd (Rust, 223 languages)
  */
 
-import { relative } from "node:path";
+import { extname, relative } from "node:path";
 import { discoverFiles } from "./files";
-import { runComplexity, ccccSupports, type CcccFile, type CcccFunction } from "./complexity";
+import { runComplexity, ccccSupports, CPP_EXTENSIONS, type CcccFile, type CcccFunction } from "./complexity";
 import { runDuplication } from "./jscpd";
 import { runRoslyn, dotnetSupports } from "./dotnet";
 import {
@@ -137,13 +137,12 @@ async function analyze(opts: CliOpts): Promise<void> {
 
   const ccccFiles = files.filter((f) => ccccSupports(f));
   const dotnetFiles = files.filter((f) => dotnetSupports(f));
-  const uncovered = files.filter((f) => !ccccSupports(f) && !dotnetSupports(f));
 
   // No silent drops: if nothing can be measured, fail loudly and name the files.
   if (ccccFiles.length === 0 && dotnetFiles.length === 0) {
     process.stderr.write(
       "qlx: no file is covered by a complexity engine\n" +
-      "  cccc covers ts/js/rs/go/php; qlx-metrics covers cs/vb.\n" +
+      "  cccc covers ts/js/rs/go/php/c (+ c-style c++); qlx-metrics covers cs/vb.\n" +
       "  uncovered files:\n" +
       files.map((f) => `    - ${relative(process.cwd(), f)}\n`).join("")
     );
@@ -160,7 +159,8 @@ async function analyze(opts: CliOpts): Promise<void> {
       process.exit(3);
     }
     for (const f of cx.output!.files) byPath.set(relative(process.cwd(), f.path), f);
-    engineDesc.push(`cccc (${ccccFiles.length} file${ccccFiles.length === 1 ? "" : "s"})`);
+    const dropped = cx.droppedCpp?.length ?? 0;
+    engineDesc.push(`cccc (${ccccFiles.length - dropped}/${ccccFiles.length} files parsed)`);
   }
   if (dotnetFiles.length > 0) {
     const ros = await runRoslyn(dotnetFiles);
@@ -216,6 +216,10 @@ async function analyze(opts: CliOpts): Promise<void> {
 
   const cmplx = totalFuncs > 0 ? (goodCc / totalFuncs) * 100 : null;
   const cogn = totalFuncs > 0 ? (goodCog / totalFuncs) * 100 : null;
+
+  // Coverage is derived from what actually got scored — including C++ files
+  // dropped for parse errors.
+  const uncovered = files.filter((f) => !byPath.has(relative(process.cwd(), f)));
 
   const dup = runDuplication(files, { minTokens: opts.minTokens, minLines: opts.minLines });
   const dupScore = dup.ok ? Math.max(0, 100 - dup.percentage) : null;
@@ -286,7 +290,8 @@ async function analyze(opts: CliOpts): Promise<void> {
   if (uncovered.length > 0) {
     w("\nnot covered by a complexity engine:\n");
     w("  csharp/vb  -> qlx-metrics (auto) or set QLX_DOTNET\n");
-    w("  java/c/c++ -> lizard (pip install lizard)\n");
+    w("  java       -> lizard (pip install lizard)\n");
+    w("  c++ w/ templates -> usually parse errors (reported above)\n");
     for (const u of uncovered) w(`  - ${relative(process.cwd(), u)}\n`);
   }
   if (!dup.ok && !dup.error?.includes("not found")) {
