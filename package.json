@@ -1,0 +1,20 @@
+{
+  "name": "qlx",
+  "version": "0.1.0",
+  "description": "Static source-only quality scoring: complexity, cognitive, duplication.",
+  "type": "module",
+  "module": "src/index.ts",
+  "bin": {
+    "qlx": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "jscpd": "^5.0.16"
+  }
+}
