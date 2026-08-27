@@ -1,0 +1,11 @@
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/bin/Release/net8.0/QlxMetrics.Core.deps.json
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/bin/Release/net8.0/QlxMetrics.Core.dll
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/bin/Release/net8.0/QlxMetrics.Core.pdb
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.GeneratedMSBuildEditorConfig.editorconfig
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.AssemblyInfoInputs.cache
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.AssemblyInfo.cs
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.csproj.CoreCompileInputs.cache
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.dll
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/refint/QlxMetrics.Core.dll
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/QlxMetrics.Core.pdb
+/home/fox/Projects/qlx/tools/qlx-metrics/QlxMetrics.Core/obj/Release/net8.0/ref/QlxMetrics.Core.dll

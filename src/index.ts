@@ -9,15 +9,25 @@
  *   2. COGNITIVE    fraction of functions with cognitive complexity <= threshold
  *   3. DUPLICATION  100 - duplicated lines density
  *
- * Engines (both single, vendored binaries):
- *   - complexity + cognitive: cccc   (Rust, per-function, Sonar/McCabe rules)
- *   - duplication:            jscpd  (Rust, Rabin-Karp token matching)
+ * Engines (self-managed: `qlx engine list|install|update`):
+ *   - complexity + cognitive: cccc  (Rust, TS/JS/RS/GO/PHP)
+ *   - complexity + cognitive: BuildRoslyn qlx-metrics .NET tool (C#, VB.NET)
+ *   - duplication:            jscpd (Rust, 223 languages)
  */
 
 import { relative } from "node:path";
 import { discoverFiles } from "./files";
 import { runComplexity, ccccSupports, type CcccFile, type CcccFunction } from "./complexity";
 import { runDuplication } from "./jscpd";
+import { runRoslyn, dotnetSupports } from "./dotnet";
+import {
+  installCccc,
+  installDotnet,
+  buildRoslyn,
+  statusAll,
+  resolveDotnetLocal,
+  CCCC_VERSION,
+} from "./engines";
 
 interface CliOpts {
   dirs: string[];
@@ -85,9 +95,10 @@ function parseArgs(argv: string[]): CliOpts {
 function printHelp(): void {
   const t = [
     "Usage: qlx [options] [dir ...]",
+    "       qlx engine list|install|update [name]",
     "",
     "Static source-only quality scores: complexity, cognitive, duplication.",
-    "Engines: cccc (complexity), jscpd (duplication).",
+    "Engines: cccc + qlx-metrics (complexity), jscpd (duplication).",
     "",
     "Options:",
     "  --json                  print machine-readable JSON",
@@ -109,40 +120,45 @@ function fmt(n: number | null | undefined): string {
 
 interface FileRow {
   rel: string;
+  engine: string;
   funcs: number;
   maxCyclomatic: number | null;
   maxCognitive: number | null;
   offenders: CcccFunction[];
 }
 
-async function main(): Promise<void> {
-  const opts = parseArgs(process.argv.slice(2));
-
+async function analyze(opts: CliOpts): Promise<void> {
   const files = discoverFiles(opts.dirs, { ignore: opts.ignore });
   if (files.length === 0) {
     process.stderr.write("qlx: no supported source files found\n");
     process.exit(1);
   }
 
-  // --- complexity + cognitive (cccc) ---
-  const ccFiles = files.filter((f) => ccccSupports(f));
-  if (ccFiles.length === 0) {
-    process.stderr.write(
-      `qlx: no file is covered by the complexity engine (cccc supports ts/js/rs/go/php).\n`
-    );
-    process.exit(3);
-  }
-  const cx = runComplexity(ccFiles);
-  if (!cx.ok) {
-    process.stderr.write(`qlx: ${cx.error}\n`);
-    process.exit(3);
-  }
-  const output = cx.output!;
-
-  const uncovered = files.filter((f) => !ccccSupports(f));
+  const ccccFiles = files.filter((f) => ccccSupports(f));
+  const dotnetFiles = files.filter((f) => dotnetSupports(f));
+  const uncovered = files.filter((f) => !ccccSupports(f) && !dotnetSupports(f));
 
   const byPath = new Map<string, CcccFile>();
-  for (const f of output.files) byPath.set(relative(process.cwd(), f.path), f);
+  let engineDesc: string[] = [];
+
+  if (ccccFiles.length > 0) {
+    const cx = runComplexity(ccccFiles);
+    if (!cx.ok) {
+      process.stderr.write(`qlx: ${cx.error}\n`);
+      process.exit(3);
+    }
+    for (const f of cx.output!.files) byPath.set(relative(process.cwd(), f.path), f);
+    engineDesc.push(`cccc (${ccccFiles.length} file${ccccFiles.length === 1 ? "" : "s"})`);
+  }
+  if (dotnetFiles.length > 0) {
+    const ros = await runRoslyn(dotnetFiles);
+    if (!ros.ok) {
+      process.stderr.write(`qlx: ${ros.error}\n`);
+      process.exit(4);
+    }
+    for (const f of ros.output!.files) byPath.set(relative(process.cwd(), f.path), f);
+    engineDesc.push(`qlx-metrics/dotnet (${dotnetFiles.length} file${dotnetFiles.length === 1 ? "" : "s"})`);
+  }
 
   let totalFuncs = 0;
   let goodCc = 0;
@@ -153,7 +169,7 @@ async function main(): Promise<void> {
     const rel = relative(process.cwd(), f);
     const entry = byPath.get(rel);
     if (!entry) {
-      rows.push({ rel, funcs: 0, maxCyclomatic: null, maxCognitive: null, offenders: [] });
+      rows.push({ rel, engine: "none", funcs: 0, maxCyclomatic: null, maxCognitive: null, offenders: [] });
       continue;
     }
     const funcs = entry.functions;
@@ -164,23 +180,24 @@ async function main(): Promise<void> {
       totalFuncs++;
       if (fn.cyclomatic <= opts.ccThreshold) goodCc++;
       if (fn.cognitive <= opts.cogThreshold) goodCog++;
-      if (fn.cyclomatic > opts.ccThreshold || fn.cognitive > opts.cogThreshold) {
-        offenders.push(fn);
-      }
+      if (fn.cyclomatic > opts.ccThreshold || fn.cognitive > opts.cogThreshold) offenders.push(fn);
       maxCc = Math.max(maxCc, fn.cyclomatic);
       maxCog = Math.max(maxCog, fn.cognitive);
     }
-    rows.push({ rel, funcs: funcs.length, maxCyclomatic: maxCc, maxCognitive: maxCog, offenders });
+    rows.push({
+      rel,
+      engine: ccccSupports(f) ? "cccc" : "roslyn",
+      funcs: funcs.length,
+      maxCyclomatic: maxCc,
+      maxCognitive: maxCog,
+      offenders,
+    });
   }
 
   const cmplx = totalFuncs > 0 ? (goodCc / totalFuncs) * 100 : null;
   const cogn = totalFuncs > 0 ? (goodCog / totalFuncs) * 100 : null;
 
-  // --- duplication (jscpd) ---
-  const dup = runDuplication(files, {
-    minTokens: opts.minTokens,
-    minLines: opts.minLines,
-  });
+  const dup = runDuplication(files, { minTokens: opts.minTokens, minLines: opts.minLines });
   const dupScore = dup.ok ? Math.max(0, 100 - dup.percentage) : null;
 
   if (opts.json) {
@@ -200,6 +217,7 @@ async function main(): Promise<void> {
       },
       files: rows.map((r) => ({
         path: r.rel,
+        engine: r.engine,
         functions: r.funcs,
         maxCyclomatic: r.maxCyclomatic,
         maxCognitive: r.maxCognitive,
@@ -211,9 +229,9 @@ async function main(): Promise<void> {
         })),
       })),
       coverage: {
-        complexityEngine: "cccc (ts/js/rs/go/php)",
-        coveredFiles: ccFiles.length,
+        complexityEngines: engineDesc.length > 0 ? engineDesc.join(" + ") : "none",
         totalFiles: files.length,
+        coveredFiles: files.length - uncovered.length,
         uncoveredFiles: uncovered.map((u) => relative(process.cwd(), u)),
       },
     };
@@ -221,33 +239,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  // --- human-readable ---
   const w = process.stdout.write.bind(process.stdout);
   w("qlx — static source-only scores\n");
-  w(`analyzed ${output.summary.file_count} files, ${totalFuncs} functions\n`);
-  if (uncovered.length > 0) {
-    w(`complexity engine covers ${ccFiles.length} of ${files.length} files\n`);
-  }
+  w(`analyzed ${files.length} files, ${totalFuncs} functions\n`);
+  if (uncovered.length > 0) w(`complexity engines cover ${files.length - uncovered.length} of ${files.length} files\n`);
   w("\n");
   w(`COMPLEXITY    ${fmt(cmplx).padStart(3)}   cyclomatic <= ${opts.ccThreshold}: ${goodCc}/${totalFuncs}\n`);
   w(`COGNITIVE     ${fmt(cogn).padStart(3)}   cognitive  <= ${opts.cogThreshold}: ${goodCog}/${totalFuncs}\n`);
   w(`DUPLICATION   ${fmt(dupScore).padStart(3)}   ${dup.ok ? `${Math.round(dup.percentage)}% duplicated, ${dup.clones} clones` : `unavailable (${dup.error})`}\n`);
   w("\n");
 
-  w("file".padEnd(34) + "funcs".padStart(6) + "maxCC".padStart(6) + "maxCog".padStart(7) + "\n");
-  w("-".repeat(53) + "\n");
+  w("file".padEnd(30) + "engine".padEnd(9) + "funcs".padStart(6) + "maxCC".padStart(6) + "maxCog".padStart(7) + "\n");
+  w("-".repeat(58) + "\n");
   rows.sort((a, b) => (b.maxCyclomatic ?? 0) - (a.maxCyclomatic ?? 0)).forEach((r) => {
-    const nm = r.rel.length > 32 ? "…" + r.rel.slice(-31) : r.rel;
-    w(
-      nm.padEnd(34) +
-        String(r.funcs).padStart(6) +
-        fmt(r.maxCyclomatic).padStart(6) +
-        fmt(r.maxCognitive).padStart(7) +
-        "\n"
-    );
+    const nm = r.rel.length > 28 ? "…" + r.rel.slice(-27) : r.rel;
+    w(nm.padEnd(30) + r.engine.padEnd(9) + String(r.funcs).padStart(6) + fmt(r.maxCyclomatic).padStart(6) + fmt(r.maxCognitive).padStart(7) + "\n");
   });
 
-  const allOffenders = rows.flatMap((r) => r.offenders).slice(0, 10);
+  const allOffenders = rows.flatMap((r) => r.offenders).slice(0, 12);
   if (allOffenders.length > 0) {
     w("\nwarnings (functions above threshold):\n");
     for (const o of allOffenders) {
@@ -255,16 +264,99 @@ async function main(): Promise<void> {
     }
   }
   if (uncovered.length > 0) {
-    w("\nnot covered by complexity engine (cccc):\n");
-    w("  csharp  -> lizard (pip install lizard) or Roslyn Metrics\n");
-    w("  vb.net  -> Roslyn Metrics (Microsoft.CodeAnalysis.Metrics)\n");
-    for (const u of uncovered) {
-      w(`  - ${relative(process.cwd(), u)}\n`);
-    }
+    w("\nnot covered by a complexity engine:\n");
+    w("  csharp/vb  -> qlx-metrics (auto) or set QLX_DOTNET\n");
+    w("  java/c/c++ -> lizard (pip install lizard)\n");
+    for (const u of uncovered) w(`  - ${relative(process.cwd(), u)}\n`);
   }
   if (!dup.ok && !dup.error?.includes("not found")) {
     w(`\nwarning: ${dup.error}\n`);
   }
+}
+
+async function engineCmd(argv: string[]): Promise<void> {
+  const cmd = argv[0] ?? "list";
+  switch (cmd) {
+    case "list": {
+      const rows = statusAll();
+      process.stdout.write("engine                present  path\n");
+      for (const r of rows) {
+        process.stdout.write(
+          `${r.name.padEnd(21)} ${r.present ? "yes" : "no "}      ${r.path ?? "(auto-install on use)"}\n`
+        );
+      }
+      return;
+    }
+    case "install": {
+      const name = argv[1];
+      const all = name === undefined || name === "all";
+      if (!all && name !== "cccc" && name !== "dotnet" && name !== "roslyn") {
+        process.stderr.write(`qlx: unknown engine '${name}'\n`);
+        process.exit(2);
+      }
+      if (all || name === "cccc") {
+        const bin = await installCccc();
+        process.stdout.write(`installed cccc ${CCCC_VERSION} -> ${bin}\n`);
+      }
+      if (all || name === "dotnet") {
+        const bin = await installDotnet();
+        process.stdout.write(`installed dotnet -> ${bin}\n`);
+      }
+      if (all || name === "roslyn") {
+        const dotnet = resolveDotnetLocal();
+        if (!dotnet) {
+          const installed = await installDotnet();
+          const dll = await buildRoslyn(installed, true);
+          process.stdout.write(`published qlx-metrics -> ${dll}\n`);
+        } else {
+          const dll = await buildRoslyn(dotnet, true);
+          process.stdout.write(`published qlx-metrics -> ${dll}\n`);
+        }
+      }
+      return;
+    }
+    case "update": {
+      const name = argv[1];
+      if (name === undefined || name === "all") {
+        process.stderr.write("qlx: update requires an engine name (cccc|dotnet|roslyn)\n");
+        process.exit(2);
+      }
+      if (name === "cccc") {
+        const bin = await installCccc();
+        process.stdout.write(`updated cccc ${CCCC_VERSION} -> ${bin}\n`);
+        return;
+      }
+      if (name === "dotnet") {
+        const bin = await installDotnet();
+        process.stdout.write(`updated dotnet -> ${bin}\n`);
+        return;
+      }
+      if (name === "roslyn") {
+        const dotnet = resolveDotnetLocal();
+        if (!dotnet) {
+          process.stderr.write("qlx: install dotnet first (qlx engine install dotnet)\n");
+          process.exit(2);
+        }
+        const dll = await buildRoslyn(dotnet, true);
+        process.stdout.write(`updated qlx-metrics -> ${dll}\n`);
+        return;
+      }
+      process.stderr.write(`qlx: unknown engine '${name}'\n`);
+      process.exit(2);
+    }
+    default:
+      process.stderr.write(`qlx: unknown engine command '${cmd}'\n`);
+      process.exit(2);
+  }
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "engine") {
+    await engineCmd(argv.slice(1));
+    return;
+  }
+  await analyze(parseArgs(argv));
 }
 
 main().catch((err) => {

@@ -40,8 +40,9 @@ test("uncovered files are reported, not dropped", async () => {
     writeFileSync(join(dir, "a.ts"), "export const x = 1;");
     writeFileSync(join(dir, "b.cs"), "class A { }");
     writeFileSync(join(dir, "c.vb"), "Module A\nEnd Module");
+    writeFileSync(join(dir, "d.java"), "class A { }");
     const files = discoverFiles([dir]);
-    expect(files).toHaveLength(3);
+    expect(files).toHaveLength(4);
 
     const proc = Bun.spawnSync(
       ["bun", "run", "src/index.ts", dir, "--json"],
@@ -49,9 +50,11 @@ test("uncovered files are reported, not dropped", async () => {
     );
     expect(proc.exitCode).toBe(0);
     const out = JSON.parse(proc.stdout.toString());
-    expect(out.coverage.totalFiles).toBe(3);
-    expect(out.coverage.coveredFiles).toBe(1);
-    expect(out.coverage.uncoveredFiles.length).toBe(2);
+    expect(out.coverage.totalFiles).toBe(4);
+    // ts + cs + vb are all covered; java is not
+    expect(out.coverage.coveredFiles).toBe(3);
+    expect(out.coverage.uncoveredFiles.length).toBe(1);
+    expect(out.coverage.uncoveredFiles[0]).toContain("d.java");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

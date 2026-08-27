@@ -10,8 +10,8 @@
  */
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveCcccLocal } from "./engines";
 
 /** Extensions the cccc bundled binary understands. */
 export const CCCC_EXTENSIONS = new Set<string>([
@@ -58,29 +58,9 @@ export interface ComplexityResult {
   error?: string;
 }
 
-function existsAny(paths: string[]): string | null {
-  for (const p of paths) {
-    try {
-      if (existsSync(p)) return p;
-    } catch {
-      /* ignore */
-    }
-  }
-  return null;
-}
-
-/** Locate the cccc binary: env var, PATH, then common home locations. */
+/** Locate the cccc binary: env var, PATH, then common home / cache locations. */
 export function resolveCccc(): string | null {
-  const envBin = process.env.QLX_CCCC_BIN;
-  if (envBin) {
-    const found = existsAny([envBin]);
-    if (found) return found;
-  }
-  const pathDirs = (process.env.PATH ?? "").split(":").filter(Boolean);
-  const fromPath = existsAny(pathDirs.map((d) => join(d, "cccc")));
-  if (fromPath) return fromPath;
-  const home = homedir();
-  return existsAny([join(home, ".local", "bin", "cccc"), join(home, ".cargo", "bin", "cccc")]);
+  return resolveCcccLocal();
 }
 
 /**
