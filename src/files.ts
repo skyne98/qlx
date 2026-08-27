@@ -12,7 +12,7 @@ import { isAbsolute, resolve, join } from "node:path";
 export const SUPPORTED_EXTENSIONS = new Set<string>([
   ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
   ".rs", ".go", ".java", ".c", ".cpp", ".cc", ".h", ".hpp", ".cs",
-  ".swift", ".kt", ".proto", ".vb", ".vbhtml", ".csx", ".vbs",
+  ".swift", ".kt", ".proto", ".vb", ".vbhtml", ".csx", ".vbs", ".php",
 ]);
 
 const DEFAULT_IGNORED_DIRS = new Set<string>([
