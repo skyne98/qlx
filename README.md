@@ -70,6 +70,37 @@ measure it:
 - **C#, VB.NET** → Roslyn Metrics (`Microsoft.CodeAnalysis.Metrics` /
   `Metrics.exe`); note this gives cyclomatic but not cognitive complexity.
 
+## Language coverage
+
+| Language family | Complexity + cognitive | Duplication |
+|---|---|---|
+| TypeScript / JavaScript | cccc | jscpd |
+| Rust, Go, PHP | cccc | jscpd |
+| **C#, VB.NET** | qlx-metrics (Roslyn, own engine) | jscpd |
+| Java, C/C++, Swift, Kotlin, Python, Ruby (+ many) | ❌ (lizard not wired) | jscpd |
+
+## Engine semantics and validation
+
+- **cccc pathway (TS/JS/Rust/Go/PHP)**: numbers come from the mature cccc
+  engine, which implements SonarSource Cognitive Complexity rules.
+- **.NET pathway**: qlx builds and runs its own Roslyn tool — a 1-to-1 port
+  of cccc's engine with two documented extensions required for parity with
+  the SonarSource .NET analyzers (`Node.Nesting` for folded lambdas/local
+  functions, `Node.Goto` with a nesting bonus, and catch not counted as a
+  McCabe point). Both metrics are **validated against SonarSource's own
+  public metric helpers** over real code and a construct battery — see
+  `tools/validate`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | analysis completed |
+| 1 | no supported source files found |
+| 2 | unknown option or unknown engine command |
+| 3 | cccc engine missing or failed |
+| 4 | qlx-metrics (dotnet/roslyn) engine failed |
+
 ## The three scores
 
 For each function reported by `cccc`:

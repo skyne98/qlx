@@ -41,6 +41,9 @@ internal sealed class Frame
     public int Cognitive;
     public int Cyclomatic;
     public int Nesting;
+    /// Sonar .NET counts recursion once per function (a consumed flag),
+    /// not once per recursive call site.
+    public bool RecursionCounted;
     public List<FunctionReport> Children = new();
 }
 
@@ -224,9 +227,10 @@ public sealed class Engine
 
     private void VisitCall(string? callee)
     {
-        if (callee is not null && Top.Kind != "module" && Top.Name == callee)
+        if (callee is not null && Top.Kind != "module" && Top.Name == callee && !Top.RecursionCounted)
         {
-            AddCognitive(1); // recursion
+            AddCognitive(1); // recursion, counted once per function (Sonar .NET)
+            Top.RecursionCounted = true;
         }
     }
 

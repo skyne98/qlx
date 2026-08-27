@@ -23,6 +23,8 @@ if (args.Length == 0)
 var results = new List<FileReport>();
 foreach (var file in args)
 {
+    // File.ReadAllText detects byte-order marks, so UTF-8/UTF-16 files parse
+    // correctly. Unsupported extensions are reported, not dropped.
     var text = System.IO.File.ReadAllText(file);
     var ext = System.IO.Path.GetExtension(file).ToLowerInvariant();
     List<Node>? nodes = null;

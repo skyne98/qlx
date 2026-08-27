@@ -17,11 +17,20 @@ public static class CSharpAdapter
     {
         var root = (CompilationUnitSyntax)tree.GetRoot();
         var nodes = new Lowerer().Members(root.Members);
-        // Top-level local functions are direct members of the compilation unit.
+        // Top-level local functions fold into the module frame (Sonar .NET model).
         foreach (var member in root.Members)
         {
             if (member is GlobalStatementSyntax gs && gs.Statement is LocalFunctionStatementSyntax lf)
-                nodes.Add(new Lowerer().Function(lf.Identifier.Text, "method", lf, lf.Body, lf.ExpressionBody, lf.GetLocation()));
+            {
+                nodes.Add(new Node.NestingNode
+                {
+                    Body = lf.Body != null
+                        ? new Lowerer().Stmts(lf.Body.Statements)
+                        : lf.ExpressionBody != null
+                            ? new List<Node> { new Lowerer().Expr(lf.ExpressionBody.Expression) }
+                            : new List<Node>(),
+                });
+            }
         }
         return nodes;
     }
@@ -141,13 +150,21 @@ public static class CSharpAdapter
                 case SwitchStatementSyntax sw:
                     return new Node.SwitchNode
                     {
-                        // one SwitchCase per label: each non-default label is a
-                        // McCabe decision point; the section body is walked once
+                        // Sonar .NET cyclomatic: each CONSTANT case label is a decision
+                        // point; pattern labels are not (their and/or combinators are
+                        // scored as logical ops). The section body is walked once.
                         Cases = sw.Sections.SelectMany(sec =>
-                            sec.Labels.Select((label, i) => new SwitchCase
+                            sec.Labels.Select((label, i) =>
                             {
-                                IsDefault = label is DefaultSwitchLabelSyntax,
-                                Body = i == 0 ? Stmts(sec.Statements) : new List<Node>(),
+                                var body = new List<Node>();
+                                if (i == 0) body.AddRange(Stmts(sec.Statements));
+                                if (label is CasePatternSwitchLabelSyntax pat)
+                                    body.Insert(0, Pattern(pat.Pattern));
+                                return new SwitchCase
+                                {
+                                    IsDefault = label is not CaseSwitchLabelSyntax,
+                                    Body = body,
+                                };
                             })).ToList(),
                     };
                 case TryStatementSyntax t:
@@ -213,6 +230,7 @@ public static class CSharpAdapter
                 if (c is StatementSyntax st) nodes.Add(Stmt(st));
                 else if (c is ExpressionSyntax e) nodes.Add(Expr(e));
                 else if (c is MemberDeclarationSyntax m) nodes.AddRange(Members(new[] { m }));
+                else if (c is PatternSyntax pat) nodes.Add(Pattern(pat));
                 else nodes.AddRange(FlattenChildren(c.ChildNodes()));
             }
             return nodes;
@@ -241,19 +259,36 @@ public static class CSharpAdapter
                 case SwitchExpressionSyntax sw:
                     return new Node.SwitchNode
                     {
-                        // the switch expression itself is not a McCabe point; its
-                        // arm patterns (or/and combinators) are scored as logical ops
+                        // Sonar .NET: the switch expression adds +1 cognitive (with
+                        // nesting) and each ARM is a cyclomatic point; arm patterns'
+                        // and/or combinators score as logical ops.
                         Cases = new List<SwitchCase>
                         {
-                            new() { IsDefault = true, Body = new List<Node> { Group(sw.ChildNodes()) } },
-                        },
+                            new() { IsDefault = true, Body = new List<Node> { Expr(sw.GoverningExpression) } },
+                        }
+                            .Concat(sw.Arms.Select(arm => new SwitchCase
+                            {
+                                IsDefault = false,
+                                Body = new List<Node> { Pattern(arm.Pattern), Expr(arm.Expression) },
+                            }))
+                            .ToList(),
                     };
                 case IsPatternExpressionSyntax ip:
                     return Pattern(ip.Pattern);
                 case ConditionalAccessExpressionSyntax ca:
                     return new Node.NullGuardNode { Body = new List<Node> { Expr(ca.WhenNotNull) } };
                 case InvocationExpressionSyntax inv when inv.Expression is IdentifierNameSyntax id:
-                    return new Node.CallNode { Callee = id.Identifier.Text };
+                    // keep recursion detection AND walk the arguments (a lambda
+                    // argument's contents count toward the enclosing unit)
+                    return new Node.GroupNode
+                    {
+                        Children = new List<Node>
+                        {
+                            new Node.CallNode { Callee = id.Identifier.Text },
+                        }
+                            .Concat(inv.ArgumentList.Arguments.Select(a => Expr(a.Expression)))
+                            .ToList(),
+                    };
                 case ParenthesizedExpressionSyntax p:
                     return Expr(p.Expression);
                 case AnonymousMethodExpressionSyntax anon:

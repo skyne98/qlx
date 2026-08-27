@@ -26,7 +26,8 @@ import {
   buildRoslyn,
   statusAll,
   resolveDotnetLocal,
-  CCCC_VERSION,
+  updateCccc,
+  installedCcccVersion,
 } from "./engines";
 
 interface CliOpts {
@@ -137,6 +138,17 @@ async function analyze(opts: CliOpts): Promise<void> {
   const ccccFiles = files.filter((f) => ccccSupports(f));
   const dotnetFiles = files.filter((f) => dotnetSupports(f));
   const uncovered = files.filter((f) => !ccccSupports(f) && !dotnetSupports(f));
+
+  // No silent drops: if nothing can be measured, fail loudly and name the files.
+  if (ccccFiles.length === 0 && dotnetFiles.length === 0) {
+    process.stderr.write(
+      "qlx: no file is covered by a complexity engine\n" +
+      "  cccc covers ts/js/rs/go/php; qlx-metrics covers cs/vb.\n" +
+      "  uncovered files:\n" +
+      files.map((f) => `    - ${relative(process.cwd(), f)}\n`).join("")
+    );
+    process.exit(3);
+  }
 
   const byPath = new Map<string, CcccFile>();
   let engineDesc: string[] = [];
@@ -296,7 +308,7 @@ async function engineCmd(argv: string[]): Promise<void> {
       }
       if (all || name === "cccc") {
         const bin = await installCccc();
-        process.stdout.write(`installed cccc ${CCCC_VERSION} -> ${bin}\n`);
+        process.stdout.write(`installed cccc ${installedCcccVersion() ?? "pinned"} -> ${bin}\n`);
       }
       if (all || name === "dotnet") {
         const bin = await installDotnet();
@@ -322,8 +334,12 @@ async function engineCmd(argv: string[]): Promise<void> {
         process.exit(2);
       }
       if (name === "cccc") {
-        const bin = await installCccc();
-        process.stdout.write(`updated cccc ${CCCC_VERSION} -> ${bin}\n`);
+        const res = await updateCccc();
+        process.stdout.write(
+          res.updated
+            ? `updated cccc -> ${res.version} (${res.bin})\n`
+            : `cccc already at latest release (${res.version})\n`
+        );
         return;
       }
       if (name === "dotnet") {

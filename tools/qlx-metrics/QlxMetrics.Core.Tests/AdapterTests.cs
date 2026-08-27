@@ -86,8 +86,10 @@ public class AdapterTests
               }
             }
             """);
+        // Sonar .NET: goto scores +1 plus nesting (for>for>if -> +4), so:
+        // for(1) + for(2) + if(3) + goto(4) = 10; goto is not a McCabe point
         var f = Find(r, "Primes")!;
-        Assert.Equal(7, f.Cognitive);
+        Assert.Equal(10, f.Cognitive);
         Assert.Equal(4, f.Cyclomatic);
     }
 
@@ -154,9 +156,9 @@ public class AdapterTests
             End Module
             """);
         var grade = Find(r, "Grade")!;
-        // switch +1, two non-default cases => cyc base1+2 = 3; cog switch 1
+        // switch +1; every CaseStatement is a McCabe point per Sonar VB (3 cases)
         Assert.Equal(1, grade.Cognitive);
-        Assert.Equal(3, grade.Cyclomatic);
+        Assert.Equal(4, grade.Cyclomatic);
         var cnd = Find(r, "Cnd")!;
         Assert.Equal(1, cnd.Cognitive);
         Assert.Equal(2, cnd.Cyclomatic);

@@ -1,0 +1,32 @@
+NOTICE — third-party components
+================================
+
+cccc (complexity engine algorithm)
+----------------------------------
+The scoring engine in `tools/qlx-metrics/QlxMetrics.Core` (Ir.cs, Engine.cs)
+is a 1-to-1 C# port of cccc's language-agnostic complexity engine
+(crates/cccc-core/src/{ir,engine}.rs), which implements Cognitive Complexity
+(SonarSource / G. Ann Campbell) and Cyclomatic Complexity (McCabe).
+
+  cccc — https://github.com/moznion/cccc
+  Copyright (c) moznion and contributors
+  Licensed under the MIT License: https://github.com/moznion/cccc/blob/main/LICENSE
+
+Documented extensions to the ported engine (required for parity with the
+SonarSource .NET analyzers, validated against their public metric helpers):
+  - Node.Nesting: transparent container that raises the nesting level
+    (lambdas/local functions fold into their enclosing unit).
+  - Node.Goto: +1 plus the nesting bonus, no McCabe point.
+  - CatchNode.CountCyclomatic: SonarJS/cccc count catch as a McCabe point;
+    Sonar .NET does not.
+
+jscpd (duplication engine)
+--------------------------
+Vendored via npm (jscpd v5). Copyright (c) Andrey Kucherenko. MIT License.
+
+SonarAnalyzer (validation oracle, DEV-ONLY)
+-------------------------------------------
+`tools/validate` references SonarAnalyzer.CSharp / SonarAnalyzer.VisualBasic
+(Copyright (c) SonarSource Sàrl, Sonar Source-Available License 1.0) purely as a
+development-time test oracle. It is NOT part of qlx's runtime or distribution,
+and qlx does not execute or redistribute Sonar code.

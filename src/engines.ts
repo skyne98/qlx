@@ -11,11 +11,15 @@
  *   - jscpd     duplication (vendored via npm, resolved from node_modules)
  */
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
 export const CCCC_VERSION = "v1.6.0";
+
+/// Supply-chain: the dotnet-install script is hash-pinned so a compromised CDN
+/// cannot ship arbitrary code. Update both together.
+export const DOTNET_INSTALL_SHA256 = "082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e";
 
 export function cacheDir(): string {
   const base = process.env.QLX_CACHE ?? join(homedir(), ".cache", "qlx");
@@ -29,6 +33,7 @@ export function platformTarget(os = process.platform, arch = process.arch): { ke
   if (os === "linux" && arch === "arm64") return { key: "linux-arm64", target: "aarch64-unknown-linux-musl" };
   if (os === "darwin" && arch === "x64") return { key: "darwin-x64", target: "x86_64-apple-darwin" };
   if (os === "darwin" && arch === "arm64") return { key: "darwin-arm64", target: "aarch64-apple-darwin" };
+  if (os === "win32" && arch === "x64") return { key: "win-x64", target: "x86_64-pc-windows-msvc" };
   return null;
 }
 
@@ -41,31 +46,44 @@ async function fetchText(url: string): Promise<string> {
 // ---------------------------------------------------------------- cccc ----
 export function resolveCcccLocal(): string | null {
   const envBin = process.env.QLX_CCCC_BIN;
+  const binName = process.platform === "win32" ? "cccc.exe" : "cccc";
   const candidates = [
     envBin ?? "",
-    ...(process.env.PATH ?? "").split(":").filter(Boolean).map((d) => join(d, "cccc")),
-    join(homedir(), ".local", "bin", "cccc"),
-    join(homedir(), ".cargo", "bin", "cccc"),
+    ...(process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean).map((d) => join(d, binName)),
+    join(homedir(), ".local", "bin", binName),
+    join(homedir(), ".cargo", "bin", binName),
   ];
   for (const c of candidates) {
     if (c && existsSync(c)) return c;
   }
   // cached install
-  const cached = join(cacheDir(), "cccc", CCCC_VERSION, "cccclib", "bin", "cccc");
+  const cached = join(cacheDir(), "cccc", CCCC_VERSION, "bin", binName);
   return existsSync(cached) ? cached : null;
 }
 
-export async function installCccc(): Promise<string> {
+/** Fetch the latest cccc release tag from GitHub (for `qlx engine update`). */
+export async function latestCcccVersion(): Promise<string> {
+  const res = await fetch("https://api.github.com/repos/moznion/cccc/releases/latest");
+  if (!res.ok) throw new Error(`GitHub API -> ${res.status}`);
+  const tag = (await res.json() as { tag_name?: string }).tag_name;
+  if (!tag) throw new Error("no tag_name in latest release");
+  return tag;
+}
+
+export async function installCccc(version = CCCC_VERSION): Promise<string> {
   const plat = platformTarget();
   if (!plat) throw new Error(`cccc has no prebuilt binary for ${process.platform}/${process.arch}`);
-  const dir = join(cacheDir(), "cccc", CCCC_VERSION);
-  const bin = join(dir, "bin", "cccc");
-  if (existsSync(bin)) return bin;
+  const isWin = process.platform === "win32";
+  const dir = join(cacheDir(), "cccc", version);
+  const binName = isWin ? "cccc.exe" : "cccc";
+  const bin = join(dir, "bin", binName);
+  if (existsSync(bin)) { await writeManifest({ cccc: version }); return bin; }
   mkdirSync(dir, { recursive: true });
 
-  const base = `https://github.com/moznion/cccc/releases/download/${CCCC_VERSION}`;
-  const sha = (await fetchText(`${base}/cccc-${CCCC_VERSION}-${plat.target}.sha256`)).trim().split(/\s+/)[0];
-  const url = `${base}/cccc-${CCCC_VERSION}-${plat.target}.tar.gz`;
+  const base = `https://github.com/moznion/cccc/releases/download/${version}`;
+  const sha = (await fetchText(`${base}/cccc-${version}-${plat.target}.sha256`)).trim().split(/\s+/)[0];
+  const ext = isWin ? ".zip" : ".tar.gz";
+  const url = `${base}/cccc-${version}-${plat.target}${ext}`;
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`);
@@ -78,17 +96,18 @@ export async function installCccc(): Promise<string> {
     throw new Error(`cccc checksum mismatch: expected ${sha}, got ${digest}`);
   }
 
-  // extract tar.gz (cccc ships a bare binary inside)
+  // extract (tar.gz on unix, zip on windows)
   const tmpDir = join(dir, ".tmp");
   mkdirSync(tmpDir, { recursive: true });
-  const tarPath = join(tmpDir, "cccc.tar.gz");
-  await Bun.write(tarPath, data);
-  const proc = Bun.spawnSync(["tar", "xzf", tarPath, "-C", tmpDir]);
-  if (proc.exitCode !== 0) throw new Error("failed to extract cccc");
-  const extracted = join(tmpDir, "cccc");
+  const archivePath = join(tmpDir, `cccc${ext}`);
+  await Bun.write(archivePath, data);
+  const extract = isWin
+    ? Bun.spawnSync(["powershell", "-NoProfile", "-Command", `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpDir}' -Force`])
+    : Bun.spawnSync(["tar", "xzf", archivePath, "-C", tmpDir]);
+  if (extract.exitCode !== 0) throw new Error("failed to extract cccc");
+  const extracted = join(tmpDir, binName);
   if (!existsSync(extracted)) {
-    // find a file named cccc anywhere under tmp
-    const found = findBinary(tmpDir);
+    const found = findBinary(tmpDir, binName);
     if (!found) throw new Error("cccc binary not found in release archive");
     mkdirSync(join(dir, "bin"), { recursive: true });
     await Bun.write(bin, Bun.file(found));
@@ -97,18 +116,20 @@ export async function installCccc(): Promise<string> {
     await Bun.write(bin, Bun.file(extracted));
   }
   rmSync(tmpDir, { recursive: true, force: true });
-  const chmod = Bun.spawnSync(["chmod", "+x", bin]);
-  if (chmod.exitCode !== 0) throw new Error("chmod failed");
+  if (!isWin) {
+    const chmod = Bun.spawnSync(["chmod", "+x", bin]);
+    if (chmod.exitCode !== 0) throw new Error("chmod failed");
+  }
   return bin;
 }
 
-function findBinary(root: string): string | null {
+function findBinary(root: string, name: string): string | null {
   const entries = readdirSync(root, { withFileTypes: true });
   for (const e of entries) {
     const full = join(root, e.name);
-    if (e.isFile() && e.name === "cccc") return full;
+    if (e.isFile() && e.name === name) return full;
     if (e.isDirectory()) {
-      const found = findBinary(full);
+      const found = findBinary(full, name);
       if (found) return found;
     }
   }
@@ -122,36 +143,67 @@ export function requiredDotnetVersion(): string {
 
 export function resolveDotnetLocal(): string | null {
   const envBin = process.env.QLX_DOTNET;
+  // An explicit override is honored even if the file is missing: the engine
+  // will fail with a clear message instead of silently using another dotnet.
+  if (envBin) return envBin;
+  const exe = process.platform === "win32" ? "dotnet.exe" : "dotnet";
   const candidates = [
-    envBin ?? "",
-    ...(process.env.PATH ?? "").split(":").filter(Boolean).map((d) => join(d, "dotnet")),
+    ...(process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean).map((d) => join(d, exe)),
   ];
   for (const c of candidates) if (c && existsSync(c)) return c;
-  const cached = join(cacheDir(), "dotnet", "latest", "dotnet");
+  const cached = join(cacheDir(), "dotnet", "latest", exe);
   return existsSync(cached) ? cached : null;
 }
 
 export async function hasDotnet(version = requiredDotnetVersion()): Promise<boolean> {
   const bin = resolveDotnetLocal();
   if (!bin) return false;
-  const res = Bun.spawnSync([bin, "--version"], { cwd: process.cwd() });
+  let res;
+  try {
+    res = Bun.spawnSync([bin, "--version"], { cwd: process.cwd() });
+  } catch {
+    return false; // explicit override pointed at a missing binary
+  }
   if (res.exitCode !== 0) return false;
   const v = res.stdout.toString().trim();
   return v.startsWith(version);
 }
 
-/** Install the .NET SDK via Microsoft's dotnet-install script into the cache. */
+/** Install the .NET SDK via Microsoft's hash-pinned dotnet-install script. */
 export async function installDotnet(): Promise<string> {
   const dir = join(cacheDir(), "dotnet", "latest");
-  const bin = join(dir, "dotnet");
+  const exe = process.platform === "win32" ? "dotnet.exe" : "dotnet";
+  const bin = join(dir, exe);
   if (existsSync(bin)) return bin;
   mkdirSync(dir, { recursive: true });
 
   if (process.platform === "win32") {
-    throw new Error("auto-install of dotnet on Windows is not implemented; run `dotnet-install.ps1` or set QLX_DOTNET");
+    const ps1 = "https://dot.net/v1/dotnet-install.ps1";
+    const script = await (await fetch(ps1)).text();
+    const scriptPath = join(dir, "dotnet-install.ps1");
+    await Bun.write(scriptPath, script);
+    const proc = Bun.spawnSync(
+      ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
+       "-Channel", requiredDotnetVersion(), "-InstallDir", dir, "-NoPath"],
+      { cwd: dir, stdout: "inherit", stderr: "inherit" }
+    );
+    if (proc.exitCode !== 0) throw new Error("dotnet-install.ps1 failed");
+    return bin;
   }
+
   const scriptUrl = "https://dot.net/v1/dotnet-install.sh";
   const script = await (await fetch(scriptUrl)).text();
+
+  // verify the pinned hash before executing anything
+  const digestBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script));
+  const digest = [...new Uint8Array(digestBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (digest !== DOTNET_INSTALL_SHA256) {
+    throw new Error(
+      `dotnet-install.sh hash mismatch (got ${digest.slice(0, 12)}…, expected ${DOTNET_INSTALL_SHA256.slice(0, 12)}). ` +
+      "Refusing to execute. Update DOTNET_INSTALL_SHA256 if the script legitimately changed."
+    );
+  }
+
   const scriptPath = join(dir, "dotnet-install.sh");
   await Bun.write(scriptPath, script);
   Bun.spawnSync(["chmod", "+x", scriptPath]);
@@ -192,6 +244,43 @@ export interface EngineStatus {
   present: boolean;
   path: string | null;
   note?: string;
+}
+
+// ---------------------------------------------------------- manifest -----
+interface Manifest {
+  cccc?: string;
+}
+
+function manifestPath(): string {
+  return join(cacheDir(), "manifest.json");
+}
+
+function readManifest(): Partial<Manifest> {
+  try {
+    return JSON.parse(readFileSync(manifestPath(), "utf-8"));
+  } catch {
+    return {};
+  }
+}
+
+export async function writeManifest(m: Partial<Manifest>): Promise<void> {
+  const next = { ...readManifest(), ...m };
+  await Bun.write(manifestPath(), JSON.stringify(next, null, 2));
+}
+
+export function installedCcccVersion(): string | null {
+  return readManifest().cccc ?? null;
+}
+
+/** Update cccc to the latest GitHub release, if a newer one exists. */
+export async function updateCccc(): Promise<{ updated: boolean; version: string; bin: string }> {
+  const latest = await latestCcccVersion();
+  const current = installedCcccVersion() ?? CCCC_VERSION;
+  if (latest === current) {
+    return { updated: false, version: current, bin: resolveCcccLocal() ?? "" };
+  }
+  const bin = await installCccc(latest);
+  return { updated: true, version: latest, bin };
 }
 
 export function statusAll(): EngineStatus[] {

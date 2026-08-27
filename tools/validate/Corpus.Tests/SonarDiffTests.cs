@@ -84,8 +84,6 @@ public class SonarDiffTests
                     break;
             }
         }
-        foreach (var lf in root.DescendantNodes().OfType<LocalFunctionStatementSyntax>())
-            Add(lf, lf.Identifier.Text);
         // expression-bodied properties (no accessor list): scored as their own unit
         foreach (var p in root.DescendantNodes().OfType<PropertyDeclarationSyntax>())
         {
@@ -122,8 +120,7 @@ public class SonarDiffTests
                     break;
             }
         }
-        foreach (var lf in root.DescendantNodes().OfType<LocalFunctionStatementSyntax>())
-            Add(lf, lf.Identifier.Text);
+        // (folded; not reported as separate units)
         return map;
     }
 

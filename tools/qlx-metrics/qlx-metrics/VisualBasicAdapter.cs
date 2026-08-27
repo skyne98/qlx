@@ -121,10 +121,10 @@ public static class VisualBasicAdapter
                 case SelectBlockSyntax sel:
                     return new Node.SwitchNode
                     {
+                        // Sonar VB cyclomatic counts every CaseStatement (Case Else included)
                         Cases = sel.CaseBlocks.Select(cb => new SwitchCase
                         {
-                            IsDefault = cb.CaseStatement.Cases.Any(c =>
-                            c.DescendantTokens().Any(t => t.Kind() == VB.ElseKeyword)),
+                            IsDefault = false,
                             Body = Stmts(cb.Statements),
                         }).ToList(),
                     };
@@ -219,7 +219,15 @@ public static class VisualBasicAdapter
                 case ConditionalAccessExpressionSyntax ca:
                     return new Node.NullGuardNode { Body = new List<Node> { Expr(ca.WhenNotNull) } };
                 case InvocationExpressionSyntax inv when inv.Expression is IdentifierNameSyntax id:
-                    return new Node.CallNode { Callee = id.Identifier.Text };
+                    return new Node.GroupNode
+                    {
+                        Children = new List<Node>
+                        {
+                            new Node.CallNode { Callee = id.Identifier.Text },
+                        }
+                            .Concat(inv.ArgumentList.Arguments.Select(ArgumentExpr))
+                            .ToList(),
+                    };
                 case ParenthesizedExpressionSyntax p:
                     return Expr(p.Expression);
                 case SingleLineLambdaExpressionSyntax sl:
@@ -238,6 +246,11 @@ public static class VisualBasicAdapter
                     return Group(e.ChildNodes());
             }
         }
+
+        private Node ArgumentExpr(ArgumentSyntax a) =>
+            a is SimpleArgumentSyntax s
+                ? Expr(s.Expression)
+                : new Node.GroupNode { Children = GroupChildren(a.ChildNodes()) };
 
         private static bool IsLogicalOp(VB k) =>
             k is VB.AndAlsoExpression or VB.OrElseExpression or VB.AndExpression or VB.OrExpression;

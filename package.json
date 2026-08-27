@@ -2,6 +2,21 @@
   "name": "qlx",
   "version": "0.1.0",
   "description": "Static source-only quality scoring: complexity, cognitive, duplication.",
+  "license": "MIT",
+  "engines": {
+    "bun": ">=1.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skyne98/qlx.git"
+  },
+  "files": [
+    "src",
+    "tools",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "type": "module",
   "module": "src/index.ts",
   "bin": {
