@@ -188,18 +188,26 @@ async function analyze(opts: CliOpts): Promise<void> {
     let maxCc = 0;
     let maxCog = 0;
     const offenders: CcccFunction[] = [];
-    for (const fn of funcs) {
-      totalFuncs++;
-      if (fn.cyclomatic <= opts.ccThreshold) goodCc++;
-      if (fn.cognitive <= opts.cogThreshold) goodCog++;
-      if (fn.cyclomatic > opts.ccThreshold || fn.cognitive > opts.cogThreshold) offenders.push(fn);
-      maxCc = Math.max(maxCc, fn.cyclomatic);
-      maxCog = Math.max(maxCog, fn.cognitive);
-    }
+    // Nested functions (cccc reports them as children) are scored too —
+    // every function at every depth counts toward the project scores.
+    let count = 0;
+    const score = (fns: CcccFunction[]) => {
+      for (const fn of fns) {
+        count++;
+        totalFuncs++;
+        if (fn.cyclomatic <= opts.ccThreshold) goodCc++;
+        if (fn.cognitive <= opts.cogThreshold) goodCog++;
+        if (fn.cyclomatic > opts.ccThreshold || fn.cognitive > opts.cogThreshold) offenders.push(fn);
+        maxCc = Math.max(maxCc, fn.cyclomatic);
+        maxCog = Math.max(maxCog, fn.cognitive);
+        score(fn.children ?? []);
+      }
+    };
+    score(funcs);
     rows.push({
       rel,
       engine: ccccSupports(f) ? "cccc" : "roslyn",
-      funcs: funcs.length,
+      funcs: count,
       maxCyclomatic: maxCc,
       maxCognitive: maxCog,
       offenders,

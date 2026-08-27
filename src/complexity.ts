@@ -31,6 +31,8 @@ export interface CcccFunction {
   line: number;
   cognitive: number;
   cyclomatic: number;
+  /** Nested units (cccc/qlx-metrics report nested functions as children). */
+  children?: CcccFunction[];
 }
 
 export interface CcccFile {
